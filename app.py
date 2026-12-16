@@ -20,7 +20,7 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY", "dev-secret-key-change-in-prod")
 
 nlp_router = LocalNLPRouter(threshold=0.62)
 rag_engine = DocumentRAGEngine()
-gemini_client = GeminiClient(model_name="gemini-3.5-flash")
+gemini_client = GeminiClient(model_name="gemini-2.5-flash")
 
 
 @app.route("/")
@@ -83,7 +83,7 @@ def chat():
         tier_label = (
          f"Tier 2: Gemini + RAG ({len(rag_chunks)} chunks)"
          if rag_chunks
-         else "Tier 2: Gemini 3.5 Flash"
+         else "Tier 2: Gemini 2.5 Flash"
      )
         _update_history(history, user_query, reply)
         return jsonify({
@@ -137,3 +137,5 @@ def _update_history(history, user_msg, bot_msg):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True)
+
+    

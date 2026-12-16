@@ -9,16 +9,16 @@ load_dotenv()
 
 class GeminiClient:
     def __init__(self, model_name="gemini-2.5-flash"):
-        # Valid, fast production Gemini models
+        # Valid production Gemini models (ignores outdated model_name arguments from app.py)
         self.models_to_try = [
-            model_name,
+            "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
         ]
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.client = (
             genai.Client(
                 api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=10000),  # 10s fail-fast (minimum allowed)
+                http_options=types.HttpOptions(timeout=10000),  # 10s fail-fast
             )
             if self.api_key
             else None
@@ -27,6 +27,10 @@ class GeminiClient:
         # Backup provider (Groq) to prevent dropping to Tier 3 on Gemini 503/429 spikes
         self.groq_api_key = os.getenv("GROQ_API_KEY")
         self.groq_client = Groq(api_key=self.groq_api_key) if self.groq_api_key else None
+        self.groq_models = [
+            "openai/gpt-oss-20b",
+            "openai/gpt-oss-120b",
+        ]
 
     def generate(self, user_query: str, history: list, rag_chunks: list = None):
         if not self.client and not self.groq_client:
@@ -75,25 +79,27 @@ class GeminiClient:
                     print(f"[Tier 2 Gemini {model} skipped]: {e}")
                     last_err = e
 
-        # 2. Backup: Groq LPU (Sub-second failover before Tier 3 Wikipedia)
+        # 2. Backup: Groq LPU (Sub-second failover before Tier 3)
         if self.groq_client:
-            try:
-                chat_completion = self.groq_client.chat.completions.create(
-                    messages=[
-                        {"role": "system", "content": system_instruction},
-                        {"role": "user", "content": full_prompt},
-                    ],
-                    model="llama-3.1-8b-instant",
-                    temperature=0.3,
-                    max_tokens=1500,
-                    timeout=8.0,
-                )
-                reply = chat_completion.choices[0].message.content
-                if reply:
-                    return reply
-            except Exception as e:
-                print(f"[Tier 2 Groq failover failed]: {e}")
-                last_err = e
+            for g_model in self.groq_models:
+                try:
+                    chat_completion = self.groq_client.chat.completions.create(
+                        messages=[
+                            {"role": "system", "content": system_instruction},
+                            {"role": "user", "content": full_prompt},
+                        ],
+                        model=g_model,
+                        temperature=0.3,
+                        max_tokens=1500,
+                        timeout=8.0,
+                    )
+                    reply = chat_completion.choices[0].message.content
+                    if reply:
+                        return reply
+                except Exception as e:
+                    print(f"[Tier 2 Groq {g_model} skipped]: {e}")
+                    last_err = e
 
-        # 3. Only now allow app.py to catch and drop to Tier 3
+        # 3. Only allow app.py to drop to Tier 3 if both Gemini and Groq fail
         raise last_err or RuntimeError("All Tier 2 LLM providers failed.")
+
