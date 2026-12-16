@@ -91,7 +91,7 @@
     <header>
       <div>
         <h1>NexusAI Assistant</h1>
-        <p class="subtitle">Multi-Tier Intent Engine • Gemini 3.5 Flash RAG • Web Fallback</p>
+        <p class="subtitle">Multi-Tier Intent Engine • Groq &amp; Gemini Hybrid RAG • Web Fallback</p>
       </div>
       <div class="upload-box">
         <input type="file" id="docInput" accept=".pdf,.txt" hidden />
@@ -105,7 +105,7 @@
     <main id="chatBox" class="chat-box">
       <div class="msg bot">
         <div class="bubble">
-          Welcome to <b>NexusAI Assistant</b>! Ask a quick intent like <b>"who are you"</b> (resolved locally in ~10ms via Tier 1 NLP), upload a PDF/TXT for grounded Q&amp;A (Tier 2 Gemini 3.5 RAG), or ask any open-domain question.
+          Welcome to <b>NexusAI Assistant</b>! Ask a quick intent like <b>"who are you"</b> (resolved locally in ~10ms via Tier 1 NLP), upload a PDF/TXT for grounded Q&amp;A (Tier 2 Groq + Gemini 3.5 RAG), or ask any open-domain question.
         </div>
       </div>
     </main>
@@ -113,7 +113,7 @@
     <div class="quick-prompts">
       <button type="button" class="chip" onclick="sendPreset('What time is it?')">⚡ Tier 1: Local Time</button>
       <button type="button" class="chip" onclick="sendPreset('Summarize my uploaded document')">📄 Tier 2: Summarize PDF</button>
-      <button type="button" class="chip" onclick="sendPreset('Explain simulated annealing in simple terms')">🧠 Tier 2: Gemini 3.5</button>
+      <button type="button" class="chip" onclick="sendPreset('Explain simulated annealing in simple terms')">🧠 Tier 2: Hybrid LLM</button>
     </div>
 
     <form id="chatForm" class="input-bar">

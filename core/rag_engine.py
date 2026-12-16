@@ -1,4 +1,5 @@
 import io
+import re
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -49,11 +50,59 @@ class DocumentRAGEngine:
         }
         return len(chunks)
 
-    def retrieve(self, query: str, top_k: int = 3):
+    def retrieve(self, query: str, top_k: int = 4):
         doc = self.store.get(self.default_key)
         if not doc:
             return []
 
+        all_chunks = doc["chunks"]
+        q_lower = query.lower().rstrip("?.!")
+
+        # 1. Exact page or page-range lookup (e.g. "page 14 to 18" or "page 5")
+        range_match = re.search(r"pages?\s*(\d+)\s*(?:to|-|through)\s*(\d+)", q_lower)
+        single_match = re.search(r"page\s*(\d+)", q_lower)
+
+        if range_match:
+            start_p, end_p = int(range_match.group(1)), int(range_match.group(2))
+            page_chunks = [
+                {**c, "score": 1.0}
+                for c in all_chunks
+                if start_p <= c["page"] <= end_p
+            ]
+            if page_chunks:
+                return page_chunks[:20]
+        elif single_match:
+            target_p = int(single_match.group(1))
+            page_chunks = [
+                {**c, "score": 1.0}
+                for c in all_chunks
+                if c["page"] == target_p
+            ]
+            if page_chunks:
+                return page_chunks
+
+        # 2. Whole-document summary mode: cover EVERY page in the document (up to 25 pages)
+        summary_triggers = (
+            "summarize", "summary", "overview", "gist",
+            "key points", "main topics", "what is this", "explain the pdf"
+        )
+        if any(phrase in q_lower for phrase in summary_triggers):
+            seen_pages = set()
+            page_summaries = []
+            for c in all_chunks:
+                if c["page"] not in seen_pages:
+                    seen_pages.add(c["page"])
+                    compact_text = " ".join(c["text"].split()[:100])
+                    page_summaries.append({
+                        "page": c["page"],
+                        "text": compact_text,
+                        "score": 1.0,
+                    })
+                    if len(page_summaries) >= 25:
+                        break
+            return page_summaries
+
+        # 3. Specific Q&A mode: TF-IDF cosine similarity search
         q_vec = doc["vectorizer"].transform([query])
         scores = cosine_similarity(q_vec, doc["matrix"]).flatten()
         top_indices = np.argsort(scores)[::-1][:top_k]
@@ -61,18 +110,17 @@ class DocumentRAGEngine:
         results = []
         for idx in top_indices:
             if scores[idx] > 0.05:
-                chunk = dict(doc["chunks"][idx])
+                chunk = dict(all_chunks[idx])
                 chunk["score"] = round(float(scores[idx]), 3)
                 results.append(chunk)
 
-        # Only fall back to opening chunks if user is explicitly asking about the uploaded doc
+        # Fallback to opening chunks if user asks generally about the uploaded doc
         doc_words = {
-            "document", "pdf", "file", "summarize", "summary",
-            "overview", "page", "uploaded", "text", "notes"
+            "document", "pdf", "file", "uploaded", "text", "notes"
         }
-        cleaned_words = query.lower().rstrip("?.!").split()
+        cleaned_words = q_lower.split()
         if not results and any(w in doc_words for w in cleaned_words):
-            for c in doc["chunks"][:top_k]:
+            for c in all_chunks[:top_k]:
                 chunk = dict(c)
                 chunk["score"] = 0.0
                 results.append(chunk)

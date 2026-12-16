@@ -27,7 +27,8 @@
         "what can you do"
       ],
       "responses": [
-        "I am a 3-tier NexusAI Assistant: Tier 1 uses local TF-IDF + Cosine Similarity for instant replies, Tier 2 uses Gemini 3.5 Flash with custom document RAG, and Tier 3 falls back to live web search."
+        "I am a 3-tier NexusAI Assistant: Tier 1 uses local TF-IDF + Cosine Similarity for instant replies, Tier 2 uses a Groq LPU + Google Gemini hybrid engine with custom document RAG, and Tier 3 falls back to live Wikipedia web search."
+
       ]
     },
     {
