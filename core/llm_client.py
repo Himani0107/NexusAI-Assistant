@@ -1,32 +1,36 @@
 import os
+from dotenv import load_dotenv
 from google import genai
 from google.genai import types
-from dotenv import load_dotenv
+from groq import Groq
 
 load_dotenv()
 
 
 class GeminiClient:
-    def __init__(self, model_name="gemini-3.5-flash"):
-        # Fastest models first so Tier 2 responds in 1.5–3s instead of waiting on 3.8-flash
+    def __init__(self, model_name="gemini-2.5-flash"):
+        # Valid, fast production Gemini models
         self.models_to_try = [
             model_name,
-            "gemini-3.1-flash-lite",
-            "gemini-3.8-flash",
+            "gemini-2.5-flash-lite",
         ]
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.client = (
             genai.Client(
                 api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=20000),  # 20s fail-fast (above 10s API min)
+                http_options=types.HttpOptions(timeout=10000),  # 10s fail-fast (minimum allowed)
             )
             if self.api_key
             else None
         )
 
+        # Backup provider (Groq) to prevent dropping to Tier 3 on Gemini 503/429 spikes
+        self.groq_api_key = os.getenv("GROQ_API_KEY")
+        self.groq_client = Groq(api_key=self.groq_api_key) if self.groq_api_key else None
+
     def generate(self, user_query: str, history: list, rag_chunks: list = None):
-        if not self.client:
-            raise RuntimeError("GEMINI_API_KEY is not configured in environment.")
+        if not self.client and not self.groq_client:
+            raise RuntimeError("Neither GEMINI_API_KEY nor GROQ_API_KEY is configured.")
 
         system_instruction = (
             "You are a fast, concise AI assistant. Give direct, structured answers. "
@@ -51,23 +55,45 @@ class GeminiClient:
         )
 
         last_err = None
-        for model in self.models_to_try:
+
+        # 1. Primary: Google Gemini
+        if self.client:
+            for model in self.models_to_try:
+                try:
+                    response = self.client.models.generate_content(
+                        model=model,
+                        contents=full_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_instruction,
+                            temperature=0.3,
+                            max_output_tokens=1500,
+                        ),
+                    )
+                    if response.text:
+                        return response.text
+                except Exception as e:
+                    print(f"[Tier 2 Gemini {model} skipped]: {e}")
+                    last_err = e
+
+        # 2. Backup: Groq LPU (Sub-second failover before Tier 3 Wikipedia)
+        if self.groq_client:
             try:
-                response = self.client.models.generate_content(
-                    model=model,
-                    contents=full_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_instruction,
-                        temperature=0.3,
-                        max_output_tokens=450,  # Caps verbose responses for ~2x faster completion
-                    ),
+                chat_completion = self.groq_client.chat.completions.create(
+                    messages=[
+                        {"role": "system", "content": system_instruction},
+                        {"role": "user", "content": full_prompt},
+                    ],
+                    model="llama-3.1-8b-instant",
+                    temperature=0.3,
+                    max_tokens=1500,
+                    timeout=8.0,
                 )
-                if response.text:
-                    return response.text
+                reply = chat_completion.choices[0].message.content
+                if reply:
+                    return reply
             except Exception as e:
-                print(f"[Tier 2 Model {model} skipped]: {e}")
+                print(f"[Tier 2 Groq failover failed]: {e}")
                 last_err = e
 
-        raise last_err or RuntimeError("All Tier 2 Gemini models failed.")
-
-    
+        # 3. Only now allow app.py to catch and drop to Tier 3
+        raise last_err or RuntimeError("All Tier 2 LLM providers failed.")
