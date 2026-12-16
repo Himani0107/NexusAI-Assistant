@@ -1,220 +1,198 @@
-NEXUSAI ASSISTANT
-Multi-Tier Conversational AI and Document Retrieval-Augmented Generation (RAG) System
+# NexusAI Assistant
 
-Live Demo: https://nexusai-assistant.onrender.com
+**A Three-Tier Hybrid Conversational AI and Multi-Page Document Retrieval-Augmented Generation (RAG) Platform**
 
-OVERVIEW
-================================================================================
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Render-46E3B7?style=for-the-badge&logo=render&logoColor=black)](https://nexusai-assistant.onrender.com)
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-Web_Framework-000000?style=for-the-badge&logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
+[![Groq](https://img.shields.io/badge/Groq-LPU_Inference-F55036?style=for-the-badge)](https://groq.com/)
+[![Google Gemini](https://img.shields.io/badge/Google-Gemini_API-4285F4?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev/)
 
-NexusAI Assistant is a full-stack conversational artificial intelligence and
-document question-answering platform engineered with Python, Flask,
-Scikit-Learn, and the Google Gemini API (google-genai).
+---
 
-Conventional AI assistants forward every user message directly to a large
-language model, creating unnecessary network latency, high API token costs,
-and frequent hallucinations when answering questions about private documents.
-NexusAI Assistant solves these limitations through a deterministic, three-tier
-query routing architecture that evaluates intent complexity, document relevance,
-and service availability in real time.
+## Executive Summary
 
+**NexusAI Assistant** is a full-stack conversational AI and document intelligence web application built with **Python, Flask, Scikit-Learn, Groq LPU (`groq`), and the Google Gemini API (`google-genai`)**.
 
-SYSTEM ARCHITECTURE
-================================================================================
+Traditional LLM wrappers forward every prompt blindly to a single cloud model, introducing avoidable network latency, rate-limit failures, and shallow context retrieval on multi-page documents. NexusAI Assistant resolves these bottlenecks through a **deterministic three-tier routing engine** that dynamically classifies intent complexity, splits inference workloads across specialized LLM providers, performs multi-mode document retrieval, and degrades gracefully under upstream outages.
 
-    User Query
-        |
-        v
-    [ Tier 1: Local NLP Intent Router (TF-IDF + Cosine Similarity) ]
-        |
-        +-- Matched (>= 0.62) -------> Instant Local Reply (~5-10 ms)
-        |
-        +-- Unmatched / Document Query
-                |
-                v
-            [ Document RAG Retrieval (PyPDF + Overlapping TF-IDF Chunks) ]
-                |
-                v
-            [ Tier 2: Gemini Model Cascade ]
-            [ 3.5-Flash -> 3.1-Lite -> 3.8-Flash (12s Fail-Fast Timeout) ]
-                |
-                +-- Success ---------> Grounded / Open-Domain Response
-                |
-                +-- Timeout / Error -> [ Tier 3: Zero-Key Wikipedia Fallback ]
+---
 
+## System Architecture
 
-DETAILED ROUTING PIPELINE
-================================================================================
+```text
+                             ┌─────────────────────┐
+                             │     User Query      │
+                             └──────────┬──────────┘
+                                        │
+                                        ▼
+                  ┌───────────────────────────────────────────┐
+                  │ Tier 1: Deterministic Local NLP Router    │
+                  │ (Scikit-Learn TF-IDF + Cosine Similarity) │
+                  └─────────────────────┬─────────────────────┘
+                                        │
+                  ┌─────────────────────┴─────────────────────┐
+                  │ Matched (>= 0.62)                         │ Unmatched / Document Query
+                  ▼                                           ▼
+     ┌─────────────────────────┐          ┌───────────────────────────────────────┐
+     │ Instant Local Response  │          │ Adaptive Document RAG Engine          │
+     │ (~5–10 ms, Zero Quota)  │          │ • Regex Page & Range Lookup           │
+     └─────────────────────────┘          │ • Per-Page Summary Digest (<= 25 pp.) │
+                                          │ • Scoped TF-IDF Semantic Retrieval    │
+                                          └───────────────────┬───────────────────┘
+                                                              │
+                                                              ▼
+                                          ┌───────────────────────────────────────┐
+                                          │ Tier 2: Task-Based Dual-LLM Router    │
+                                          │ • General Chat: Groq LPU -> Gemini    │
+                                          │ • Document RAG: Gemini -> Groq LPU    │
+                                          └───────────────────┬───────────────────┘
+                                                              │
+                                        ┌─────────────────────┴─────────────────────┐
+                                        │ Success                                   │ Upstream Failure / Limit
+                                        ▼                                           ▼
+                         ┌─────────────────────────────┐         ┌───────────────────────────────────┐
+                         │ Grounded Response + Live    │         │ Tier 3: Fault-Tolerant Fallbacks  │
+                         │ Provider & Latency Badge    │         │ • Doc Query -> Offline RAG Excerpt│
+                         └─────────────────────────────┘         │ • Open Query -> Wikipedia REST API│
+                                                                 └───────────────────────────────────┘
+```
 
-1. Tier 1 — Deterministic Local NLP Router (core/nlp_router.py)
+---
 
-   - Vector Space Classification: Fits a Scikit-Learn TfidfVectorizer on
-     curated intent patterns in data/intents.json and computes Cosine
-     Similarity at inference time (confidence threshold = 0.62).
-   - Zero-Cost Execution: Resolves routine conversational intents (greetings,
-     system identity, capabilities, current local time and date) directly in
-     server memory in 5 to 10 milliseconds without consuming external API quota.
-   - Anti-Collision Intent Guards: Enforces a maximum length check (6 words or
-     fewer) and a document-keyword filter ("document", "pdf", "file",
-     "summarize", "page", "uploaded") so document-targeted or complex queries
-     never collide with local intents.
+## Core Engineering Architecture
 
+### 1. Tier 1 — Deterministic Local NLP Router (`core/nlp_router.py`)
+* **In-Memory Intent Classification:** Fits a Scikit-Learn `TfidfVectorizer` over curated conversational patterns (`data/intents.json`) and evaluates Cosine Similarity at inference time (`threshold = 0.62`).
+* **Sub-10ms Zero-Quota Resolution:** Handles routine queries—greetings, system identity, capability inquiries, and local date/time lookups—in **5–10 ms** without external network calls or API token consumption.
+* **Anti-Collision Intent Guards:** Enforces token-length bounds and document-keyword exclusions so file-related prompts are never intercepted by local conversational intents.
 
-2. Tier 2 — Document RAG and Multi-Model Gemini Cascade (core/rag_engine.py, core/llm_client.py)
+### 2. Tier 2 — Adaptive RAG & Dual-Provider LLM Engine (`core/rag_engine.py`, `core/llm_client.py`)
+* **Streaming Document Ingestion:** Parses `.pdf` and `.txt` uploads in memory via `pypdf` and partitions text into overlapping **180-word chunks** (30-word overlap) to preserve semantic continuity across page and paragraph boundaries.
+* **Three-Mode Adaptive Retrieval:**
+  1. **Metadata Page & Range Extraction:** Parses explicit page references (e.g., *"page 5"*, *"page 14 to 18"*) via regular expressions (`re`) to retrieve chunks directly by page index.
+  2. **Whole-Document Per-Page Digest:** Detects broad summarization intents (*"summarize"*, *"overview"*, *"key points"*) and samples a compact excerpt from **every page** (up to 25 pages) to guarantee full-document coverage.
+  3. **Scoped Semantic Q&A:** Ranks chunks via stop-word-filtered TF-IDF Cosine Similarity (`score > 0.05`) and injects page-cited excerpts strictly when relevant.
+* **Task-Based Dual-LLM Routing & Circuit Breaker:**
+  * **General Knowledge & Chat:** Prioritizes **Groq LPU** (`openai/gpt-oss-20b` → `openai/gpt-oss-120b`) for sub-second token generation, failing over automatically to **Google Gemini** (`gemini-3.8-flash` → `gemini-3.5-flash-lite`).
+  * **Document RAG Workloads:** Prioritizes **Google Gemini** to leverage its large context window across multi-page documents, with automatic failover to **Groq LPU** under rate limits (`429`) or `10s` fail-fast timeouts.
+* **Session Context Isolation:** Maintains a bounded conversational sliding window in Flask sessions and clears stale history automatically upon new document uploads to prevent cross-file context bleed.
 
-   - In-Memory Document Ingestion: Accepts PDF and plain-text uploads via
-     multipart form streaming, extracts page-indexed text using pypdf, and
-     partitions content into overlapping 180-word segments (30-word overlap) to
-     preserve semantic continuity across chunk boundaries.
-   - Scoped Context Retrieval: Vectorizes document chunks with English stop-word
-     filtering and retrieves top-scoring passages (score > 0.05) with explicit
-     page citations. General queries bypass document injection entirely unless
-     keywords match or the user explicitly requests a document summary.
-   - Multi-Model Circuit Breaker: Cascades automatically across
-     gemini-3.5-flash, gemini-3.1-flash-lite, and gemini-3.8-flash using a
-     12-second fail-fast HTTP timeout and a 450-token output cap to prevent
-     hanging requests during upstream API congestion.
-   - Session-Scoped Memory: Maintains a sliding window of recent user-assistant
-     exchanges inside Flask server sessions for coherent multi-turn follow-ups.
+### 3. Tier 3 — Offline RAG Rescue & Keyless Web Fallback (`app.py`, `core/web_fallback.py`)
+* **Offline RAG Excerpt Rescue:** If both cloud LLM providers are unreachable during a document query, NexusAI returns the highest-scoring local document passage directly with its source page citation.
+* **Zero-Key Wikipedia Fallback:** For open-domain queries when Tier 2 providers are unavailable, the router queries the public Wikipedia REST API to return concise, factual summaries without requiring API credentials.
 
+---
 
-3. Tier 3 — Zero-Key Web Fallback (core/web_fallback.py)
+## Key Features
 
-   - Graceful Degradation: If all Tier 2 generative models experience rate limits,
-     network timeouts, or missing API credentials, the router automatically
-     falls back to the public Wikipedia REST API to retrieve concise factual
-     summaries without requiring an API key.
+* **Real-Time Routing Telemetry:** Displays an interactive diagnostic pill on every response detailing the active execution tier, resolved model provider (e.g., `Tier 1: Local NLP`, `Tier 2: Groq (gpt-oss-20b)`, `Tier 2: Gemini (gemini-3.5-flash-lite) + RAG (18 chunks)`), similarity confidence score, and end-to-end latency (`ms`).
+* **Full-Document Multi-Page Summaries:** Eliminates narrow keyword blind spots on long PDFs by combining per-page digest sampling with exact page-range queries.
+* **Zero-Cold-Start Keep-Alive Diagnostic:** Exposes a lightweight `GET /health` endpoint (`200 OK`) for external uptime monitors to keep cloud instances warm.
+* **Rich Markdown Rendering:** Formats headings, tables, lists, and syntax-highlighted code blocks cleanly in the browser via `marked.js`, paired with one-click evaluation prompt chips.
 
+---
 
-KEY FEATURES AND ENGINEERING HIGHLIGHTS
-================================================================================
+## Technology Stack
 
-- Real-Time Routing Telemetry: Every assistant response displays a live
-  telemetry badge indicating the active execution tier (Tier 1, Tier 2 + RAG,
-  Tier 2, or Tier 3), similarity confidence score, and end-to-end server
-  latency in milliseconds (ms).
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend & Server** | Python 3, Flask, Gunicorn, Python-Dotenv |
+| **Machine Learning & NLP** | Scikit-Learn (`TfidfVectorizer`, `cosine_similarity`), NumPy, Regex (`re`) |
+| **Generative AI & Document Parsing** | Groq Python SDK (`groq`), Google GenAI SDK (`google-genai`), PyPDF (`pypdf`) |
+| **Frontend & UI** | HTML5, CSS3, Vanilla JavaScript, Marked.js |
+| **Deployment & Hosting** | Render Cloud Web Service (Linux / Gunicorn) |
 
-- Strict Context Isolation: Separates general knowledge queries from uploaded
-  document context so uploading a file never pollutes unrelated conversations
-  or local time/date lookups.
+---
 
-- Structured Markdown Presentation: Parses headings, bold emphasis, bulleted
-  lists, and fenced code blocks cleanly in the browser via marked.js, paired
-  with one-click demonstration prompt chips for rapid evaluation.
+## Repository Structure
 
-- Production Deployment Configuration: Packaged with Gunicorn WSGI server
-  bindings (Procfile), dynamic environment port resolution, and strict .env
-  credential isolation via .gitignore.
+```text
+nexusai-assistant/
+├── app.py                  # Flask application, 3-tier routing controller, /health, & session state
+├── core/
+│   ├── nlp_router.py       # Tier 1: TF-IDF intent classifier with anti-collision guards
+│   ├── rag_engine.py       # PDF/TXT ingestion, per-page summary digest, page-range & TF-IDF search
+│   ├── llm_client.py       # Tier 2: Task-based Groq LPU & Google Gemini failover client
+│   └── web_fallback.py     # Tier 3: Zero-key Wikipedia REST API fallback handler
+├── data/
+│   └── intents.json        # Training patterns and response templates for Tier 1 intents
+├── templates/
+│   └── index.html          # Responsive chat interface, Markdown parser, & quick-action chips
+├── static/
+│   └── style.css           # Dark-mode styling, custom scrollbars, & telemetry pill badges
+├── requirements.txt        # Pinned Python dependencies
+├── Procfile                # Production Gunicorn process definition (`web: gunicorn app:app`)
+└── .gitignore              # Excludes `.env`, virtual environments, and bytecode caches
+```
 
+---
 
-TECHNOLOGY STACK
-================================================================================
+## API Reference
 
-- Backend Framework        : Python 3, Flask, Gunicorn, Python-Dotenv
-- Machine Learning & NLP   : Scikit-Learn (TfidfVectorizer, cosine_similarity), NumPy
-- Generative AI & Parsing  : Google GenAI SDK (google-genai), PyPDF (pypdf)
-- Frontend Interface       : HTML5, CSS3, Vanilla JavaScript, Marked.js
-- Cloud Hosting            : Render Web Service (Linux / Gunicorn)
+| Method | Endpoint | Request Payload | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | — | Renders the NexusAI web interface and initializes session memory. |
+| `GET` | `/health` | — | Returns `{"status": "awake"}` (`200 OK`) for automated uptime pings. |
+| `POST` | `/upload` | `multipart/form-data` (`file`) | Ingests a `.pdf` or `.txt` document, resets session history, and returns chunk count. |
+| `POST` | `/chat` | `{"message": "<query>"}` | Runs the 3-tier routing pipeline and returns `reply`, `tier`, `confidence`, and `latency_ms`. |
 
+---
 
-PROJECT STRUCTURE
-================================================================================
+## Local Installation & Setup
 
-    nexusai-assistant/
-    ├── app.py                  Flask application, routing pipeline, and session state
-    ├── core/
-    │   ├── nlp_router.py       Tier 1: TF-IDF intent classifier with RAG keyword guards
-    │   ├── rag_engine.py       PDF/TXT ingestion, overlapping chunking, and retrieval
-    │   ├── llm_client.py       Tier 2: Gemini Flash cascade client with fail-fast timeouts
-    │   └── web_fallback.py     Tier 3: Zero-key Wikipedia REST API fallback handler
-    ├── data/
-    │   └── intents.json        Training patterns and templates for local Tier 1 intents
-    ├── templates/
-    │   └── index.html          Responsive chat UI, Markdown renderer, and demo chips
-    ├── static/
-    │   └── style.css           Dark-mode layout, custom scrollbars, and telemetry pills
-    ├── requirements.txt        Pinned Python package dependencies
-    ├── Procfile                Gunicorn production process declaration
-    └── .gitignore              Excludes .env, venv/, and Python bytecode caches
+### 1. Clone the Repository
+```bash
+git clone [https://github.com/Himani0107/nexusai-assistant.git](https://github.com/Himani0107/nexusai-assistant.git)
+cd nexusai-assistant
+```
 
+### 2. Create & Activate a Virtual Environment
+```bash
+# Windows
+python -m venv venv
+venv\Scripts\activate
 
-API ENDPOINTS
-================================================================================
+# macOS / Linux
+python3 -m venv venv
+source venv/bin/activate
+```
 
-1. GET /
-   Renders the primary NexusAI Assistant web interface and initializes the
-   user session.
+### 3. Install Dependencies
+```bash
+pip install -r requirements.txt
+```
 
-2. POST /upload
-   Accepts a multipart/form-data file upload (.pdf or .txt), extracts text,
-   builds the TF-IDF chunk index in memory, and returns the indexed chunk count.
+### 4. Configure Environment Variables
+Create a `.env` file in the project root:
+```env
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_google_gemini_api_key_here
+FLASK_SECRET_KEY=your_random_secret_key_here
+```
 
-3. POST /chat
-   Accepts a JSON payload {"message": "<user_query>"}, executes the three-tier
-   routing pipeline, updates session history, and returns a JSON object
-   containing reply, tier, confidence, and latency_ms.
+### 5. Run the Application
+```bash
+python app.py
+```
+Open `http://127.0.0.1:5000` in your browser.
 
+---
 
-LOCAL SETUP AND INSTALLATION
-================================================================================
+## Cloud Deployment (Render)
 
-1. Clone the Repository
+1. Push the repository to GitHub (ensure `.env` is ignored via `.gitignore`).
+2. In **Render**, create a **New → Web Service** linked to your repository:
+   * **Runtime:** `Python 3`
+   * **Build Command:** `pip install -r requirements.txt`
+   * **Start Command:** `gunicorn app:app`
+3. Under **Environment**, configure `GROQ_API_KEY`, `GEMINI_API_KEY`, and `FLASK_SECRET_KEY`.
+4. *(Recommended)* Configure an HTTP monitor (e.g., UptimeRobot or cron-job.org) to ping `https://nexusai-assistant.onrender.com/health` every 10 minutes to eliminate cold-start latency.
 
-   git clone https://github.com/himani01feb/nexusai-assistant.git
-   cd nexusai-assistant
+---
 
+## Author
 
-2. Create and Activate a Virtual Environment
-
-   Windows:
-   python -m venv venv
-   venv\Scripts\activate
-
-   macOS / Linux:
-   python3 -m venv venv
-   source venv/bin/activate
-
-
-3. Install Required Dependencies
-
-   pip install -r requirements.txt
-
-
-4. Configure Environment Variables
-
-   Create a .env file in the root directory and add your credentials:
-
-   GEMINI_API_KEY=your_google_gemini_api_key_here
-   FLASK_SECRET_KEY=your_random_secret_key_here
-
-
-5. Launch the Development Server
-
-   python app.py
-
-   Navigate to http://127.0.0.1:5000 in your browser.
-
-
-DEPLOYMENT GUIDE (RENDER)
-================================================================================
-
-1. Push the complete repository to GitHub (confirm that .env is excluded by
-   .gitignore before pushing).
-
-2. Log in to Render, select New -> Web Service, and connect your GitHub
-   repository.
-
-3. Configure the build and start commands:
-   - Runtime       : Python 3
-   - Build Command : pip install -r requirements.txt
-   - Start Command : gunicorn app:app
-
-4. Open the Environment tab in Render, add GEMINI_API_KEY and FLASK_SECRET_KEY,
-   and trigger a manual or automatic deployment.
-
-
-AUTHOR
-================================================================================
-
-Himani Goel
-B.Tech in Artificial Intelligence and Data Engineering (AIDE)
-Indian Institute of Information Technology Kota (IIIT Kota)
+**Himani Goel**  
+B.Tech in Artificial Intelligence and Data Engineering (AIDE)  
+Indian Institute of Information Technology Kota (IIIT Kota)  
